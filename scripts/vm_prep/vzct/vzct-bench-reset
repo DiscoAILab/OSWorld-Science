@@ -1,0 +1,32 @@
+#!/bin/bash
+# /usr/local/sbin/vzct-bench-reset  (root, 0750)
+#
+# Return the instrument to its pristine, never-started state: stop the service and the console, delete every
+# episode file (private gt.json/ledger/staging/logs/task_id, all public scans, the runtime dir) but keep the private
+# tasks.json, then start the service again. Run by vzct_setup.py --smoke after its test episode, and before baking
+# an image: a baked image must not contain an episode.
+set -euo pipefail
+AGENT_USER=${VZCT_AGENT_USER:-user}
+SVC_USER=${VZCT_SVC_USER:-ctsim}
+PRIV=/var/lib/ctsim/private
+PUB=/var/lib/ctsim/public
+
+[ "$(id -u)" -eq 0 ] || { echo "vzct-bench-reset: must run as root" >&2; exit 2; }
+
+systemctl stop vzct.service 2>/dev/null || true
+pkill -f 'vzctsim\.console_gui' 2>/dev/null || true
+rm -f /tmp/vzct-console.log /var/lib/ctsim/console.log
+
+install -d -o "$SVC_USER" -g "$SVC_USER" -m 0755 /var/lib/ctsim
+install -d -o "$SVC_USER" -g "$SVC_USER" -m 0700 "$PRIV"
+install -d -o "$SVC_USER" -g "$SVC_USER" -m 0755 "$PUB"
+find "$PRIV" -mindepth 1 -maxdepth 1 ! -name tasks.json -exec rm -rf {} +
+find "$PUB" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+[ -f "$PRIV/tasks.json" ] && { chown "$SVC_USER:$SVC_USER" "$PRIV/tasks.json"; chmod 0600 "$PRIV/tasks.json"; }
+rm -rf /run/ctsim
+
+systemctl start vzct.service
+for _ in $(seq 1 150); do [ -S /run/ctsim/ctsim.sock ] && break; sleep 0.2; done
+[ -S /run/ctsim/ctsim.sock ] || { echo "vzct-bench-reset: service did not come back" >&2; exit 1; }
+[ ! -e /run/ctsim/ready ] || { echo "vzct-bench-reset: an episode is still initialised" >&2; exit 1; }
+echo "vzct-bench-reset: ok (no episode; service listening)"

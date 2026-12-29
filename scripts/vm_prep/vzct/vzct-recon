@@ -1,0 +1,5 @@
+#!/bin/sh
+# /usr/local/bin/vzct-recon  (root, 0755): FDK reconstruction of one scan to NIfTI (vzctsim.recon_cli, ITK/RTK CPU).
+#   vzct-recon --scan-dir /var/lib/ctsim/public/<scan> --out <file.nii.gz> --cor-u <mm> --roi-center X Y Z \
+#              --shape NZ NY NX --voxel-size <mm> [--projections <line integrals .npy>]
+exec /opt/vzct-console/venv/bin/python -m vzctsim.recon_cli "$@"

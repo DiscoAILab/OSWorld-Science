@@ -8,7 +8,7 @@ from osworld_science.vm.snapshots import SnapshotRegistry
 
 
 def test_task_count_and_domains(taskset):
-    assert taskset.domains() == ["biomed", "chem", "econ", "eeg", "geoscience", "linguistics", "physics", "stat", "stm"]
+    assert taskset.domains() == ["biomed", "chem", "econ", "ee", "eeg", "geoscience", "linguistics", "physics", "stat", "stm"]
     assert len(taskset.ids("stat")) == 20
     # 2 Praat VOT + the two review-graded LING450 labs: Hoosier phonotactics (R in RKWard) and
     # fixed-recording vowel duration (Praat, RKWard, Writer)
@@ -21,9 +21,10 @@ def test_task_count_and_domains(taskset):
     # STM-Bench: P4 single-atom positioning stm_p4_atom_01..03, P3 quantum corral stm_p3_corral_01..03 and
     # stm_p3_corral_repair_01..03
     assert len(taskset.ids("stm")) == 9
+    assert len(taskset.ids("ee")) == 14
     # the 162 of the published dataset (two of them linguistics) + the local-only linguistics labs counted above
-    # + the nine stm tasks + the 20 GUI-software econ tasks
-    assert len(taskset) - len(taskset.ids("linguistics")) == 189
+    # + the nine stm tasks + the 20 GUI-software econ tasks + the 14 ee (VZCT) tasks
+    assert len(taskset) - len(taskset.ids("linguistics")) == 203
 
 
 def test_every_task_validates(taskset, settings):
@@ -72,6 +73,9 @@ def test_snapshots_config(settings):
     assert reg["ansys_win10_fluent2026r1"].domain == "physics"
     stm = reg["ubuntu_stm"]                                        # provision null: the build needs the private task list, which a reset does not have
     assert stm.domain == "stm" and stm.image == "ubuntu_stm.qcow2" and stm.default_port == 5190 and stm.provision is None
+    vzct = reg["ubuntu_vzct"]
+    assert vzct.domain == "ee" and vzct.image == "ubuntu_vzct.qcow2" and vzct.default_port == 5210
+    assert vzct.provision == "scripts/vm_prep/vzct/provision_guest.sh" and (settings.repo_root / vzct.provision).is_file()
 
 
 def test_models_config_resolves_with_fake_env(settings):

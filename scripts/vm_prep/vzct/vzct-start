@@ -1,0 +1,45 @@
+#!/bin/bash
+# /usr/local/bin/vzct-start  (root, 0755)  -- run by the agent's account from the task's `config`.
+#
+#   vzct-start <task_id>
+#
+# Starts the episode of <task_id> on the ctsim service (POST /start_task on the Unix socket), waits until the service
+# has published the episode (/run/ctsim/ready: phantom, ledger and scan_00_coarse exist), then opens the VZCT scan
+# console on the display (DISPLAY, default :0), maximized (not fullscreen: the desktop top bar stays visible for
+# switching to 3D Slicer / a terminal). Only the task id crosses the boundary; the service takes the seed from
+# its private tasks.json. Idempotent: the same id again only reopens the console if it is not running.
+#
+# exit 0 started (or already running), 1 refused by the service, 2 usage, 3 service not reachable / timeout
+set -u
+[[ $# -eq 1 && $1 =~ ^[A-Za-z0-9_-]+$ ]] || { echo "usage: vzct-start <task_id>" >&2; exit 2; }
+TASK=$1
+SOCK=/run/ctsim/ctsim.sock
+START_FIFO=/run/ctsim/start
+READY=/run/ctsim/ready
+
+# 1. the service runtime (start FIFO and socket)
+for _ in $(seq 1 450); do [ -p "$START_FIFO" ] && [ -S "$SOCK" ] && break; sleep 0.2; done
+[ -p "$START_FIFO" ] && [ -S "$SOCK" ] || { echo "vzct-start: $START_FIFO or $SOCK missing (is vzct.service running?)" >&2; exit 3; }
+
+# 2. grant ctsim X11 access and wait briefly for AT-SPI bus (bind-mounted at /run/vzct-atspi/bus_0)
+export DISPLAY=${DISPLAY:-:0}
+command -v xhost >/dev/null 2>&1 && xhost +SI:localuser:ctsim >/dev/null 2>&1 || true
+for _ in $(seq 1 25); do [ -S /run/vzct-atspi/bus_0 ] && break; sleep 0.2; done
+chmod o+x /run/user/1000/at-spi 2>/dev/null || true
+if [ ! -S /run/vzct-atspi/bus_0 ]; then
+    chmod o+x /run/user/1000 2>/dev/null || true
+fi
+
+# 3. start the task and launch the ctsim-owned GUI console via start_fifo
+printf '%s\n' "$TASK" > "$START_FIFO" || { echo "vzct-start: failed writing to $START_FIFO" >&2; exit 3; }
+
+# 4. wait until the episode is published (/run/ctsim/ready) and the GUI window appears
+for _ in $(seq 1 900); do [ -e "$READY" ] && break; sleep 0.2; done
+[ -e "$READY" ] || { echo "vzct-start: $READY did not appear" >&2; exit 3; }
+for _ in $(seq 1 100); do
+    command -v wmctrl >/dev/null 2>&1 || break
+    wmctrl -lx 2>/dev/null | grep -qi 'vzct' && break
+    sleep 0.2
+done
+echo "vzct-start: $TASK running; console started"
+exit 0

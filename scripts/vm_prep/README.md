@@ -29,7 +29,8 @@ scripts/vm_prep/
 ├── econ_gui/     build_image.sh → install_econ_gui.sh (ubuntu_econ_gui: Ubuntu 24.04 + Xfce, JDemetra+/GeoDa/
 │                 Portfolio Performance/NetLogo, GUI-only; KVM build from the cloud image as physics/xfce)
 ├── profex/       provision_guest.sh → install_guest.sh + prepare_runtime.sh + profex_setup.py (Profex 5.7.2 + BGMN)
-└── stm/          provision_guest.sh → stm_setup.py + bootstrap_guest.sh (STM-Bench console, pinned commit); build_grader.sh (replay grader image)
+├── stm/          provision_guest.sh → stm_setup.py + bootstrap_guest.sh (STM-Bench console, pinned commit); build_grader.sh (replay grader image)
+└── vzct/         provision_guest.sh → install_guest.sh + vzct_setup.py (3D Slicer + VZCT cone-beam CT console & service, 14 ee tasks)
 ```
 
 The 10 EEGLAB tasks are published under `data/eeg`, but an
@@ -53,6 +54,7 @@ scripts/vm_prep/econ/build_image.sh          # port 5170
 scripts/vm_prep/econ_gui/build_image.sh      # ~40 min; port 5200; KVM build from the Ubuntu 24.04 cloud image
 scripts/vm_prep/profex/build_image.sh        # port 5180
 scripts/vm_prep/stm/build_image.sh           # port 5190
+scripts/vm_prep/vzct/build_image.sh          # port 5210 (requires VZCT_TASKS_JSON)
 ```
 
 Discipline: **reset, install, bake**. `osci vm bake` refuses a guest that

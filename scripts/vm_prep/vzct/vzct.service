@@ -1,0 +1,59 @@
+# /etc/systemd/system/vzct.service  (installed by install_guest.sh; modelled on OSWorld-Science scripts/vm_prep/stm)
+#
+# The ctsim instrument service: owns the hidden world of the episode in
+# /var/lib/ctsim/private (0700, ctsim only) and publishes acquired scans to
+# /var/lib/ctsim/public (0755, files 0644).  The agent's account (`user`) only ever
+# reaches it through the Unix socket /run/ctsim/ctsim.sock (0666): the API is the
+# access-control boundary (budget ledger, lock, no ground truth in any response).
+#
+# Episode start: `vzct-start <task_id>` (as `user`) POSTs /start_task; the service looks
+# the seed up in its private tasks.json, so the seed never appears in an argument, an
+# environment variable or a file the agent can read.
+
+[Unit]
+Description=VZCT ctsim instrument service (variable-zoom cone-beam CT simulator)
+After=network.target
+
+[Service]
+Type=simple
+User=ctsim
+Group=ctsim
+UMask=0022
+RuntimeDirectory=ctsim
+RuntimeDirectoryMode=0755
+StateDirectory=ctsim
+StateDirectoryMode=0755
+WorkingDirectory=/var/lib/ctsim
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=OMP_NUM_THREADS=4
+ExecStartPre=/usr/bin/install -d -o ctsim -g ctsim -m 0700 /var/lib/ctsim/private
+ExecStartPre=/usr/bin/install -d -o ctsim -g ctsim -m 0755 /var/lib/ctsim/public
+ExecStart=/opt/vzct-bench/venv/bin/python -m vzctsim.service serve \
+    --private-dir /var/lib/ctsim/private \
+    --public-dir /var/lib/ctsim/public \
+    --unix-socket /run/ctsim/ctsim.sock \
+    --socket-mode 0666 \
+    --gui-only \
+    --start-fifo /run/ctsim/start \
+    --tasks-json /var/lib/ctsim/private/tasks.json \
+    --ready-file /run/ctsim/ready \
+    --threads 4
+Restart=on-failure
+RestartSec=1
+
+# Hardening: the service needs its state dir, its runtime dir, and X11 for the ctsim-owned GUI console.
+NoNewPrivileges=yes
+PrivateTmp=no
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/ctsim /run/ctsim -/run/vzct-atspi -/run/user/1000/at-spi
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+MemoryMax=3G
+
+[Install]
+WantedBy=multi-user.target

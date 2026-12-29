@@ -1,0 +1,4 @@
+#!/bin/sh
+# /usr/local/bin/vzct-console  (root, 0755): the VZCT scan console (PySide6), run as the agent's account.
+# It imports only vzctsim.client, never the simulator: every action is an API call the service's ledger accounts for.
+exec /opt/vzct-console/venv/bin/python -m vzctsim.console_gui "$@"

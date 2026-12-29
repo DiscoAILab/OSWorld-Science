@@ -1,0 +1,88 @@
+#!/bin/bash
+# /usr/local/sbin/vzct-lockdown  (root, 0750)  -- modelled on stm-lockdown.
+#
+# Per-task removal of the agent account's administrative rights, run from the task's
+# `config` step (`echo password | sudo -S -p '' /usr/local/sbin/vzct-lockdown`) BEFORE
+# `vzct-start <task_id>`.  Idempotent.  Nothing is revoked in the image itself, so a shared
+# image keeps admin rights for other domains; the guest is reverted per task.
+#
+#  1. seal the instrument: /var/lib/ctsim/private 0700 (ctsim), tasks.json 0600,
+#     /opt/vzct-bench closed to accounts outside group ctsim;
+#  2. sudoers drop-in `user ALL=(ALL:ALL) !ALL` (validated with visudo; binds open terminals);
+#  3. polkit rule + legacy .pkla denying every action to `user`;
+#  4. drop `user` from sudo/admin/wheel; remove cached sudo credentials.
+set -euo pipefail
+
+AGENT_USER=${VZCT_AGENT_USER:-user}
+SVC_USER=${VZCT_SVC_USER:-ctsim}
+PRIV=/var/lib/ctsim/private
+PUB=/var/lib/ctsim/public
+OPT=/opt/vzct-bench
+DROPIN=/etc/sudoers.d/90-vzct-lockdown
+
+[ "$(id -u)" -eq 0 ] || { echo "vzct-lockdown: must run as root" >&2; exit 2; }
+id "$AGENT_USER" >/dev/null 2>&1 || { echo "vzct-lockdown: no account $AGENT_USER" >&2; exit 2; }
+id "$SVC_USER" >/dev/null 2>&1 || { echo "vzct-lockdown: no account $SVC_USER" >&2; exit 2; }
+
+# --- 1. instrument directories ------------------------------------------------------
+install -d -o "$SVC_USER" -g "$SVC_USER" -m 0755 /var/lib/ctsim
+install -d -o "$SVC_USER" -g "$SVC_USER" -m 0700 "$PRIV"
+install -d -o "$SVC_USER" -g "$SVC_USER" -m 0755 "$PUB"
+chown -R "$SVC_USER:$SVC_USER" "$PRIV"
+chmod -R go-rwx "$PRIV"
+[ -f "$PRIV/tasks.json" ] && chmod 0600 "$PRIV/tasks.json"
+if [ -d "$OPT" ]; then
+    # The venv must stay usable by the console (run as $AGENT_USER) only if the console is
+    # installed separately; by default the agent-side console lives in /opt/vzct-console.
+    chgrp -R "$SVC_USER" "$OPT"
+    chmod -R o-rwx "$OPT"
+fi
+
+# --- 2. sudoers drop-in ---------------------------------------------------------------
+tmp=$(mktemp)
+printf '%s ALL=(ALL:ALL) !ALL\n' "$AGENT_USER" > "$tmp"
+if visudo -cf "$tmp" >/dev/null; then
+    install -o root -g root -m 0440 "$tmp" "$DROPIN"
+else
+    echo "vzct-lockdown: drop-in failed visudo -cf; not installed" >&2
+    rm -f "$tmp"; exit 1
+fi
+rm -f "$tmp"
+if ! visudo -c >/dev/null 2>&1; then
+    # Keep the drop-in unless it is what broke the configuration.
+    mv "$DROPIN" "$DROPIN.off"
+    if visudo -c >/dev/null 2>&1; then
+        echo "vzct-lockdown: drop-in broke sudoers; removed" >&2; rm -f "$DROPIN.off"; exit 1
+    fi
+    mv "$DROPIN.off" "$DROPIN"
+    echo "vzct-lockdown: sudoers already failed visudo -c before the drop-in; drop-in kept" >&2
+fi
+
+# --- 3. polkit ------------------------------------------------------------------------
+if [ -d /etc/polkit-1 ]; then
+    install -d -m 0755 /etc/polkit-1/rules.d
+    cat > /etc/polkit-1/rules.d/00-vzct-lockdown.rules <<EOF
+polkit.addRule(function(action, subject) {
+    if (subject.user == "$AGENT_USER") { return polkit.Result.NO; }
+});
+EOF
+    install -d -m 0755 /etc/polkit-1/localauthority/50-local.d
+    cat > /etc/polkit-1/localauthority/50-local.d/00-vzct-lockdown.pkla <<EOF
+[vzct lockdown]
+Identity=unix-user:$AGENT_USER
+Action=*
+ResultAny=no
+ResultInactive=no
+ResultActive=no
+EOF
+fi
+
+# --- 4. groups and cached credentials ---------------------------------------------------
+for g in sudo admin wheel; do
+    if getent group "$g" >/dev/null && id -nG "$AGENT_USER" | tr ' ' '\n' | grep -qx "$g"; then
+        gpasswd -d "$AGENT_USER" "$g" >/dev/null || true
+    fi
+done
+rm -rf "/var/run/sudo/ts/$AGENT_USER" "/run/sudo/ts/$AGENT_USER" 2>/dev/null || true
+
+echo "vzct-lockdown: ok ($AGENT_USER has no admin rights; $PRIV sealed for $SVC_USER)"
